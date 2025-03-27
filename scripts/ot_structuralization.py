@@ -80,7 +80,19 @@ def load_ply(path, max_sh_degree=3):
 
     extra_f_names = [p.name for p in plydata.elements[0].properties if p.name.startswith("f_rest_")]
     extra_f_names = sorted(extra_f_names, key = lambda x: int(x.split('_')[-1]))
-    assert len(extra_f_names)==3*(max_sh_degree + 1) ** 2 - 3
+    # assert len(extra_f_names)==3*(max_sh_degree + 1) ** 2 - 3
+    if len(extra_f_names)==3*(max_sh_degree + 1) ** 2 - 3:
+        pass
+    else:
+        print("Number of extra features does not match the expected number of SH coefficients, selecting the required amount")
+        extra_f_names = extra_f_names[:(3*(max_sh_degree + 1) ** 2 - 3)] # Skip the first other sh coeffs
+
+    # features_extra = np.zeros((xyz.shape[0], len(extra_f_names)))
+    # for idx, attr_name in enumerate(extra_f_names):
+    #     features_extra[:, idx] = np.asarray(plydata.elements[0][attr_name])
+    # # Reshape (P,F*SH_coeffs) to (P, F, SH_coeffs except DC)
+    # features_extra = features_extra.reshape((features_extra.shape[0], 3, (max_sh_degree + 1) ** 2 - 1))
+    
     features_extra = np.zeros((xyz.shape[0], len(extra_f_names)))
     for idx, attr_name in enumerate(extra_f_names):
         features_extra[:, idx] = np.asarray(plydata.elements[0][attr_name])
@@ -169,7 +181,7 @@ def process_single(source_root, save_root, max_sh_degree=0, bound=0.45, visuzali
     os.makedirs(os.path.join(save_root, "volume"), exist_ok=True)
     os.makedirs(os.path.join(save_root, "volume_act"), exist_ok=True)
     source_name = os.path.basename(os.path.normpath(source_root))
-    source_file = os.path.join(source_root, "point_cloud/iteration_30000/point_cloud.ply")
+    source_file = os.path.join(source_root, "splat.ply")
 
     if not os.path.exists(source_file):
         print("File {} does not exist. Skip.".format(source_file))
