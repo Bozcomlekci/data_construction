@@ -11,6 +11,9 @@ from lapjv import lapjv
 from multiprocessing import Pool  
 import open3d as o3d
 
+def replaceSlashesInPath(path):
+    # Replaces slashes in a path with underscores
+    return path.replace("/", "_").replace("\\", "_")
 
 num_segments = 4
 segment_size = 8192
@@ -34,7 +37,7 @@ def inverse_scaling(x):
 
 def process_single_wrapper(line, source_root, save_root, max_sh_degree, bound, visuzalize_mapping):  
     # Call the original processing function with the provided arguments  
-    process_single(os.path.join(source_root, line), save_root, max_sh_degree, bound, visuzalize_mapping)
+    process_single(os.path.join(source_root, line), save_root, max_sh_degree, bound, visuzalize_mapping, line)
 
 
 def init_volume_grid(bound=0.45, num_pts_each_axis=32):
@@ -44,15 +47,15 @@ def init_volume_grid(bound=0.45, num_pts_each_axis=32):
     num_points = num_pts_each_axis  # Adjust the number of points to your preference  
     
     # Create a linear space for each axis  
-    x = np.linspace(start, stop, num_points)  
-    y = np.linspace(start, stop, num_points)  
-    z = np.linspace(start, stop, num_points)  
+    x = np.linspace(start, stop, num_points)
+    y = np.linspace(start, stop, num_points) 
+    z = np.linspace(start, stop, num_points) 
     
     # Create a 3D grid of points using meshgrid  
-    X, Y, Z = np.meshgrid(x, y, z, indexing='ij')  
+    X, Y, Z = np.meshgrid(x, y, z, indexing='ij')
     
     # Stack the grid points in a single array of shape (N, 3)  
-    xyz = np.vstack((X.ravel(), Y.ravel(), Z.ravel())).T  
+    xyz = np.vstack((X.ravel(), Y.ravel(), Z.ravel())).T
     
     return xyz
 
@@ -66,8 +69,18 @@ def compute_lap(p1_segment, p2_segment, scaling_factor=1000, index=0):
 
 
 def load_ply(path, max_sh_degree=3):
-    plydata = PlyData.read(path)
-
+    try:
+        plydata = PlyData.read(path)
+    except:
+        # Recover the original path if the file is a symbolic link
+        if os.path.islink(path):
+            original_path = os.readlink(path)
+            plydata = PlyData.read(original_path)
+            print(f"Loaded PLY file from symbolic link: {original_path}")
+        else:
+            print(f"Error reading PLY file, {path}. Please check the file format.")
+        
+            
     xyz = np.stack((np.asarray(plydata.elements[0]["x"]),
                     np.asarray(plydata.elements[0]["y"]),
                     np.asarray(plydata.elements[0]["z"])),  axis=1)
@@ -124,12 +137,28 @@ def load_ply(path, max_sh_degree=3):
 def padding_input(point_cloud, num_pts=32768, bound=0.45):
     xyz = point_cloud.xyz
     if xyz.shape[0] > num_pts:
-        raise ValueError("The number of points in the input point cloud is larger than the maximum number of points allowed.")
+        # raise ValueError("The number of points in the input point cloud is larger than the maximum number of points allowed.")
+        # Eliminate the Gaussians that has the lowest opacity
+        sorted_indices = torch.argsort(point_cloud.opacity, dim=0, descending=True)
+        sorted_indices = sorted_indices[:num_pts].squeeze(1)
+        new_xyz = point_cloud.xyz[sorted_indices]
+        new_features_dc = point_cloud.features_dc[sorted_indices]
+        new_features_rest = point_cloud.features_rest[sorted_indices]
+        new_opacity = point_cloud.opacity[sorted_indices]
+        new_scaling = point_cloud.scaling[sorted_indices]
+        new_rotation = point_cloud.rotation[sorted_indices]
+        new_point_cloud = GaussianPointCloud(new_xyz, new_features_dc, new_features_rest, new_opacity, new_scaling, new_rotation) 
+        indices = sorted_indices.cpu().numpy()
+        return new_point_cloud, indices
     elif xyz.shape[0] == num_pts:
-        return point_cloud
+        indices = np.arange(num_pts)
+        return point_cloud, indices
     else:
         padding_num = num_pts - xyz.shape[0]
-        padding_xyz = torch.tensor([bound, bound, bound], dtype=torch.float).unsqueeze(0).repeat(padding_num, 1)
+        # select random points from the original point cloud
+        padding_indices = torch.randint(0, xyz.shape[0], (padding_num,))
+        padding_xyz = xyz[padding_indices].clone()
+        # padding_xyz = torch.tensor([bound, bound, bound], dtype=torch.float).unsqueeze(0).repeat(padding_num, 1)
         padding_features_dc = torch.zeros((padding_num, point_cloud.features_dc.shape[1]), dtype=torch.float)
         padding_features_rest = torch.zeros((padding_num, point_cloud.features_rest.shape[1]), dtype=torch.float)
         padding_opacity = inverse_sigmoid(torch.ones((padding_num, point_cloud.opacity.shape[1]), dtype=torch.float) * 1e-6)
@@ -142,7 +171,9 @@ def padding_input(point_cloud, num_pts=32768, bound=0.45):
         new_scaling = torch.cat([point_cloud.scaling, padding_scaling], dim=0)
         new_rotation = torch.cat([point_cloud.rotation, padding_rotation], dim=0)
         new_point_cloud = GaussianPointCloud(new_xyz, new_features_dc, new_features_rest, new_opacity, new_scaling, new_rotation)
-        return new_point_cloud
+        indices = np.arange(xyz.shape[0])
+        indices = np.concatenate([indices, padding_indices.cpu().numpy()])
+        return new_point_cloud, indices
 
 
 def lag_segment_matching(p1, p2):
@@ -175,24 +206,44 @@ def activate_volume(volume, max_sh_degree=0):
     volume = volume.reshape(H, W, D, -1)
     return volume
 
-
-def process_single(source_root, save_root, max_sh_degree=0, bound=0.45, visuzalize_mapping=False):
+def process_single(source_root, save_root, max_sh_degree=0, bound=0.45, visuzalize_mapping=False, line=None):
     os.makedirs(os.path.join(save_root, "raw"), exist_ok=True)
     os.makedirs(os.path.join(save_root, "volume"), exist_ok=True)
     os.makedirs(os.path.join(save_root, "volume_act"), exist_ok=True)
-    source_name = os.path.basename(os.path.normpath(source_root))
-    source_file = os.path.join(source_root, "splat.ply")
+    source_name_old = os.path.basename(os.path.normpath(source_root)) # here we changed
+    source_name = replaceSlashesInPath(line) if line else os.path.basename(os.path.normpath(source_root))
+    source_file = os.path.join(source_root, "splat.ply") if os.path.exists(os.path.join(source_root, "splat.ply")) else source_root + ".ply"
+    if os.path.exists(os.path.join(save_root, "raw", source_name_old+".pt")):
+        if 'mesh-f' in source_name_old:
+            print("XHumans or 4DDress dataset detected, skip the renaming and delete the files.")
+            # Delete the files
+            os.remove(os.path.join(save_root, "raw", source_name_old+".pt"))
+            os.remove(os.path.join(save_root, "volume", source_name_old+".pt"))
+            os.remove(os.path.join(save_root, "volume_act", source_name_old+".pt"))
+            os.remove(os.path.join(save_root, "indices", source_name_old+".npy"))
+        else:
+            print("File {} already exists. Only rename it.".format(source_name_old))
+            os.rename(os.path.join(save_root, "raw", source_name_old+".pt"), os.path.join(save_root, "raw", source_name+".pt"))
+            os.rename(os.path.join(save_root, "volume", source_name_old+".pt"), os.path.join(save_root, "volume", source_name+".pt"))
+            os.rename(os.path.join(save_root, "volume_act", source_name_old+".pt"), os.path.join(save_root, "volume_act", source_name+".pt"))
+            os.rename(os.path.join(save_root, "indices", source_name_old+".npy"), os.path.join(save_root, "indices", source_name+".npy"))
+            return
 
-    if not os.path.exists(source_file):
-        print("File {} does not exist. Skip.".format(source_file))
-        return
-    if os.path.exists(os.path.join(save_root, "volume", source_name+".pt")):
+
+    # if not os.path.exists(source_file):
+    #     print("File {} does not exist. Skip.".format(source_file))
+    #     return
+    if os.path.exists(os.path.join(save_root, "volume", source_name+".pt")) \
+        and os.path.exists(os.path.join(save_root, "volume_act", source_name+".pt")):
         print("File {} already exists. Skip.".format(source_name))
         return
     
     generated_gaussian = load_ply(source_file, max_sh_degree)
-    std_volume = init_volume_grid(bound=bound, num_pts_each_axis=32)
-    generated_gaussian_padded = padding_input(generated_gaussian, bound=bound)
+    std_volume = init_volume_grid(bound=bound, num_pts_each_axis=32) # num_pts_each_axis=32 here
+    generated_gaussian_padded, indices = padding_input(generated_gaussian, bound=bound)
+    # save the indices for later use
+    os.makedirs(os.path.join(save_root, "indices"), exist_ok=True)
+    np.save(os.path.join(save_root, "indices", source_name+".npy"), indices)
     xyz = generated_gaussian_padded.xyz.cpu().numpy()
 
     sorted_indices = np.lexsort((xyz[:, 2], xyz[:, 1], xyz[:, 0]))  

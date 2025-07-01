@@ -35,6 +35,8 @@ def main(volume_dir):
     save_dir = os.path.dirname(os.path.normpath(volume_dir))
     print("Saving to {}".format(save_dir))
     volume_files = [os.path.join(volume_dir, f) for f in os.listdir(volume_dir) if f.endswith('.pt')]
+    # Path names are like 0000 to 2444 for 2445 files
+    missing_files = [i for i in range(2445) if os.path.join(volume_dir, '{:04d}.pt'.format(i)) not in volume_files]
     print("Found {} volume files.".format(len(volume_files)))
     num_workers = 16
     chunk_size = len(volume_files) // num_workers + (len(volume_files) % num_workers > 0)
