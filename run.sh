@@ -49,7 +49,7 @@ export PYTHONPATH=$(pwd):$PYTHONPATH
 #     --save_root "../data/human_up" \
 #     --txt_file "../data/human_up/train.txt" \
 #     --num_workers 8 \
-#     --start_idx 10000 \
+#     --start_idx 0 \
 #     --end_idx 20000 \
 #     --max_sh_degree 0
 #     # --visuzalize_mapping
@@ -59,19 +59,34 @@ export PYTHONPATH=$(pwd):$PYTHONPATH
 #     --save_root "../data/human_r=5_up" \
 #     --txt_file "../data/human_r=5_up/train.txt" \
 #     --num_workers 8 \
-#     --start_idx 10000 \
+#     --start_idx 0 \
 #     --end_idx 20000 \
 #     --max_sh_degree 0
 
+# python3 scripts/ot_structuralization.py \
+#     --source_root "/home/ponsmoll/pba103/data/splats" \
+#     --save_root "../data/human_r=1_up" \
+#     --txt_file "../data/human_r=1_up/train.txt" \
+#     --num_workers 8 \
+#     --start_idx 0 \
+#     --end_idx 15314 \
+#     --max_sh_degree 0
+
+
+
 python3 scripts/ot_structuralization.py \
     --source_root "/home/ponsmoll/pba103/data/splats" \
-    --save_root "../data/human_r=1_up" \
-    --txt_file "../data/human_r=1_up/train.txt" \
-    --num_workers 8 \
+    --save_root "../data/human_r=5_64" \
+    --txt_file "../data/human_r=5/train.txt" \
+    --num_workers 1 \
     --start_idx 10000 \
     --end_idx 20000 \
-    --max_sh_degree 0
+    --max_sh_degree 0 \
+    --bound 0.5 \
+    --num_pts_each_axis 64
 
+
+# OLD CODE
 # Structuralization THUMAN2.1
 # python3 scripts/ot_structuralization.py \
 #     --source_root "../../data/THuman2.1/pa_120_r=1" \
@@ -86,3 +101,6 @@ python3 scripts/ot_structuralization.py \
 # Calculate mean/std
 # python3 scripts/calculate_mean_std.py \
 #     --volume_dir "../data/thuman2.1/volume"
+
+
+

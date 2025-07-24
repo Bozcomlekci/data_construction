@@ -35,9 +35,9 @@ def inverse_scaling(x):
     return torch.log(x)
 
 
-def process_single_wrapper(line, source_root, save_root, max_sh_degree, bound, visuzalize_mapping):  
+def process_single_wrapper(line, source_root, save_root, max_sh_degree, bound, visuzalize_mapping, num_pts_each_axis=32):  
     # Call the original processing function with the provided arguments  
-    process_single(os.path.join(source_root, line), save_root, max_sh_degree, bound, visuzalize_mapping, line)
+    process_single(os.path.join(source_root, line), save_root, max_sh_degree, bound, visuzalize_mapping, line, num_pts_each_axis=num_pts_each_axis)
 
 
 def init_volume_grid(bound=0.45, num_pts_each_axis=32):
@@ -206,7 +206,7 @@ def activate_volume(volume, max_sh_degree=0):
     volume = volume.reshape(H, W, D, -1)
     return volume
 
-def process_single(source_root, save_root, max_sh_degree=0, bound=0.45, visuzalize_mapping=False, line=None):
+def process_single(source_root, save_root, max_sh_degree=0, bound=0.45, visuzalize_mapping=False, line=None, num_pts_each_axis=32):
     os.makedirs(os.path.join(save_root, "raw"), exist_ok=True)
     os.makedirs(os.path.join(save_root, "volume"), exist_ok=True)
     os.makedirs(os.path.join(save_root, "volume_act"), exist_ok=True)
@@ -235,11 +235,14 @@ def process_single(source_root, save_root, max_sh_degree=0, bound=0.45, visuzali
     #     return
     if os.path.exists(os.path.join(save_root, "volume", source_name+".pt")) \
         and os.path.exists(os.path.join(save_root, "volume_act", source_name+".pt")):
-        print("File {} already exists. Skip.".format(source_name))
-        return
+        # if 'THuman2.1' in source_name: # Here we redo
+        #     pass
+        # else:
+            print("File {} already exists. Skip.".format(source_name))
+            return
     
     generated_gaussian = load_ply(source_file, max_sh_degree)
-    std_volume = init_volume_grid(bound=bound, num_pts_each_axis=32) # num_pts_each_axis=32 here
+    std_volume = init_volume_grid(bound=bound, num_pts_each_axis=num_pts_each_axis) # num_pts_each_axis=32 here
     generated_gaussian_padded, indices = padding_input(generated_gaussian, bound=bound)
     # save the indices for later use
     os.makedirs(os.path.join(save_root, "indices"), exist_ok=True)
@@ -297,6 +300,7 @@ if __name__ == "__main__":
     parser.add_argument("--bound", type=float, default=0.45)
     parser.add_argument("--visuzalize_mapping", action="store_true")
     parser.add_argument("--num_workers", type=int, default=1)
+    parser.add_argument("--num_pts_each_axis", type=int, default=32, help="Number of points along each axis in the volume grid")
     args = parser.parse_args()
 
     with open(args.txt_file, "r") as f:
@@ -308,6 +312,6 @@ if __name__ == "__main__":
     # Create a pool of workers and map the processing function to the data  
     with concurrent.futures.ThreadPoolExecutor(max_workers=num_workers) as executor:  
         # Submit all the tasks and wait for them to complete  
-        futures = [executor.submit(process_single_wrapper, line, args.source_root, args.save_root, args.max_sh_degree, args.bound, args.visuzalize_mapping) for line in lines]  
+        futures = [executor.submit(process_single_wrapper, line, args.source_root, args.save_root, args.max_sh_degree, args.bound, args.visuzalize_mapping, args.num_pts_each_axis) for line in lines]  
         for future in futures:  
             future.result()  # You can add error handling here if needed 
